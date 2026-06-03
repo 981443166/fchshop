@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>管理后台 — FCH Shop</title>
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+
+  <!-- 登录页 -->
+  <div class="login" id="loginPage">
+    <div class="login__box">
+      <h1 class="login__title">FCH Shop 管理后台</h1>
+      <input type="text"     class="login__input" id="loginUser"     placeholder="用户名" autocomplete="username">
+      <input type="password" class="login__input" id="loginPass"     placeholder="密码"   autocomplete="current-password">
+      <p class="login__error" id="loginError"></p>
+      <button class="btn btn--primary btn--block" id="loginBtn">登 录</button>
+    </div>
+  </div>
+
+  <!-- 主控面板 -->
+  <div class="dashboard" id="dashboard" style="display:none">
+    <!-- 顶栏 -->
+    <header class="topbar">
+      <span class="topbar__title">⚙ 管理后台</span>
+      <div class="topbar__right">
+        <span class="topbar__user" id="adminName"></span>
+        <button class="btn btn--sm" id="logoutBtn">退出</button>
+      </div>
+    </header>
+
+    <!-- 搜索栏 -->
+    <div class="search-row">
+      <input type="text" class="search-row__input" id="adminSearch" placeholder="搜索商品或分类...">
+    </div>
+
+    <!-- 内容区 -->
+    <div class="admin-content">
+      <!-- 标签切换 -->
+      <div class="tabs">
+        <button class="tabs__item tabs__item--active" data-tab="products">商品管理</button>
+        <button class="tabs__item" data-tab="categories">分类管理</button>
+      </div>
+
+      <!-- ==================== 商品面板 ==================== -->
+      <div class="tab-panel" id="tabProducts">
+        <div class="toolbar">
+          <h2>商品管理</h2>
+          <div class="toolbar__actions">
+            <button class="btn btn--primary" id="addBtn">+ 新增商品</button>
+          </div>
+        </div>
+
+        <!-- 商品表格 -->
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>图片</th>
+                <th>名称</th>
+                <th>价格</th>
+                <th>标签</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="productTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== 分类面板 ==================== -->
+      <div class="tab-panel" id="tabCategories" style="display:none">
+        <div class="toolbar">
+          <h2>分类管理</h2>
+          <div class="toolbar__actions">
+            <select class="sort-select" id="catParentFilter">
+              <option value="">全部父级</option>
+            </select>
+            <select class="sort-select" id="catSortSelect">
+              <option value="sort-asc">排序值 ↑</option>
+              <option value="sort-desc">排序值 ↓</option>
+              <option value="name-asc">名称 A → Z</option>
+              <option value="name-desc">名称 Z → A</option>
+              <option value="id-asc">创建时间 ↑</option>
+              <option value="id-desc">创建时间 ↓</option>
+            </select>
+            <button class="btn btn--primary" id="addCatBtn">+ 新增分类</button>
+          </div>
+        </div>
+
+        <!-- 筛选提示 -->
+        <div class="filter-info" id="filterInfo" style="display:none"></div>
+
+        <!-- 分类表格 -->
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>分类名称</th>
+                <th>父级分类</th>
+                <th>排序值</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="categoryTable">
+              <tr><td colspan="5" class="empty-row">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增/编辑弹窗 -->
+  <div class="modal-overlay" id="modalOverlay"></div>
+  <div class="modal" id="modal">
+    <div class="modal__header">
+      <h3 id="modalTitle">新增商品</h3>
+      <button class="modal__close" id="modalClose">&times;</button>
+    </div>
+    <div class="modal__body">
+      <label>商品名称</label>
+      <input type="text" class="modal__input" id="prodName" placeholder="请输入名称">
+
+      <label>价格 (¥)</label>
+      <input type="number" class="modal__input" id="prodPrice" placeholder="0" min="0" step="0.01">
+
+      <label>商品图片</label>
+      <input type="file" class="modal__input modal__file" id="prodImageFile" accept="image/*">
+      <div class="modal__img-preview" id="imgPreview" style="display:none">
+        <img src="" alt="预览" id="imgPreviewSrc">
+      </div>
+
+      <label>分类</label>
+      <select class="modal__input" id="prodCategory"></select>
+
+      <label>标签</label>
+      <input type="text" class="modal__input" id="prodTag" placeholder="如：热卖、新品">
+
+      <label>规格参数</label>
+      <input type="text" class="modal__input" id="prodSpecs" placeholder="如：颜色:黑色,材质:纯棉,尺码:XL">
+    </div>
+    <div class="modal__footer">
+      <button class="btn" id="modalCancel">取消</button>
+      <button class="btn btn--primary" id="modalSave">保存</button>
+    </div>
+  </div>
+
+  <!-- 新增分类弹窗 -->
+  <div class="modal-overlay" id="catModalOverlay"></div>
+  <div class="modal" id="catModal">
+    <div class="modal__header">
+      <h3 id="catModalTitle">新增分类</h3>
+      <button class="modal__close" id="catModalClose">&times;</button>
+    </div>
+    <div class="modal__body">
+      <label>分类名称 <span class="required">*</span></label>
+      <input type="text" class="modal__input" id="catName" placeholder="请输入分类名称" maxlength="20">
+      <p class="modal__hint" id="catNameHint"></p>
+
+      <label>父级分类</label>
+      <select class="modal__input" id="catParent">
+        <option value="">无（作为一级分类）</option>
+      </select>
+
+      <label>排序值</label>
+      <input type="number" class="modal__input" id="catSort" placeholder="0" value="0" min="0">
+    </div>
+    <div class="modal__footer">
+      <button class="btn" id="catModalCancel">取消</button>
+      <button class="btn btn--primary" id="catModalSave">保 存</button>
+    </div>
+  </div>
+
+  <!-- 确认删除弹窗 -->
+  <div class="modal-overlay" id="confirmOverlay"></div>
+  <div class="modal modal--sm" id="confirmModal">
+    <div class="modal__body" style="text-align:center; padding: 32px 28px 24px;">
+      <div class="confirm-icon">⚠️</div>
+      <h3 class="confirm-title" id="confirmTitle">确认删除</h3>
+      <p class="confirm-msg" id="confirmMsg"></p>
+    </div>
+    <div class="modal__footer" style="justify-content:center; gap:12px;">
+      <button class="btn" id="confirmCancel">取消</button>
+      <button class="btn btn--danger" id="confirmOk">确认删除</button>
+    </div>
+  </div>
+
+  <script src="/admin/js/admin.js"></script>
+</body>
+</html>

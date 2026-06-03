@@ -1,0 +1,25 @@
+{
+  "name": "fchshop",
+  "version": "1.0.0",
+  "description": "FCH Shop - 前端 + SQLite 后端",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "sass": "sass scss/:public/css/ --watch",
+    "build": "npm run sass:build",
+    "sass:build": "sass scss/:public/css/ --style compressed"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.0",
+    "multer": "^2.1.1",
+    "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "sass": "^1.80.0"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

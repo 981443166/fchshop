@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FCH Shop — 精选好物</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- 顶部导航 -->
+  <header class="header">
+    <div class="container header__inner">
+      <a href="#" class="header__logo">FCH Shop</a>
+      <nav class="header__nav">
+        <a href="#">首页</a>
+        <a href="#">商品</a>
+        <a href="#">关于</a>
+      </nav>
+      <a class="header__admin" id="adminLink" href="/admin/" style="display:none">管理后台</a>
+      <button class="header__cart" id="cartBtn" title="购物车">
+        🛒 <span class="header__cart-count" id="cartCount">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 搜索栏 -->
+  <section class="search-bar">
+    <div class="container">
+      <input type="text" class="search-bar__input" id="searchInput" placeholder="搜索商品...">
+    </div>
+  </section>
+
+  <!-- 分类导航 -->
+  <nav class="cat-nav" id="catNav">
+    <div class="cat-nav__scroll">
+      <div class="cat-nav__inner" id="catNavInner">
+        <button class="cat-nav__item cat-nav__item--active" data-cat-id="">全部商品</button>
+        <!-- JS 动态渲染一级分类 -->
+        <button class="cat-nav__item cat-nav__more" id="catMoreBtn">
+          更多分类
+          <span class="cat-nav__more-arrow">▾</span>
+        </button>
+      </div>
+    </div>
+    <!-- 更多分类下拉面板 -->
+    <div class="cat-nav__more-panel" id="catMorePanel"></div>
+    <!-- 二级分类下拉菜单渲染在此（不受 overflow 裁切） -->
+    <div class="cat-nav__menus" id="catMenus"></div>
+  </nav>
+
+  <!-- 排序栏 -->
+  <div class="sort-bar">
+    <div class="container sort-bar__inner">
+      <label class="sort-bar__label" for="sortSelect">排序：</label>
+      <select class="sort-bar__select" id="sortSelect">
+        <option value="">默认排序</option>
+        <option value="price-asc">价格从低到高</option>
+        <option value="price-desc">价格从高到低</option>
+        <option value="name-asc">名称 A → Z</option>
+        <option value="name-desc">名称 Z → A</option>
+      </select>
+
+      <label class="sort-bar__label" for="subCatFilter">筛选：</label>
+      <select class="sort-bar__select" id="subCatFilter">
+        <option value="">全部分类</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- 商品列表 -->
+  <main class="container products" id="products">
+    <p class="products__loading">加载中...</p>
+  </main>
+
+  <!-- 页脚 -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2025 FCH Shop. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <!-- 购物车侧边栏 -->
+  <div class="cart-overlay" id="cartOverlay"></div>
+  <aside class="cart-panel" id="cartPanel">
+    <div class="cart-panel__header">
+      <h2>购物车</h2>
+      <button class="cart-panel__close" id="cartClose">&times;</button>
+    </div>
+    <ul class="cart-panel__list" id="cartList">
+      <li class="cart-panel__empty">购物车是空的</li>
+    </ul>
+    <div class="cart-panel__footer">
+      <p class="cart-panel__total">合计：<strong id="cartTotal">¥0</strong></p>
+      <button class="btn btn--primary btn--block" id="checkoutBtn">去结算</button>
+    </div>
+  </aside>
+
+  <!-- Toast 通知容器 -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
