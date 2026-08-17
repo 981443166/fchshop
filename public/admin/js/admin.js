@@ -68,10 +68,25 @@ document.addEventListener('DOMContentLoaded', () => {
   let adminSearchTerm = '';       // 搜索关键词
 
   // ===== API 封装 =====
+  // HTML 转义，防止商品/分类等用户可控数据注入（存储型 XSS）
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   async function api(url, options = {}) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(url, { headers, ...options });
+    // token 失效 → 自动登出（登录接口除外，避免登录失败被登出）
+    if (res.status === 401 && !url.includes('/api/admin/login')) {
+      doLogout();
+      throw new Error('登录已过期，请重新登录');
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
@@ -123,18 +138,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const children = allCategories.filter(c => c.parent_id);
 
     topLevel.forEach(cat => {
-      prodCategory.innerHTML += `<option value="${cat.id}">${cat.name}</option>`;
+      prodCategory.innerHTML += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
       children
         .filter(c => c.parent_id === cat.id)
         .forEach(sub => {
-          prodCategory.innerHTML += `<option value="${sub.id}">&nbsp;&nbsp;└ ${sub.name}</option>`;
+          prodCategory.innerHTML += `<option value="${sub.id}">&nbsp;&nbsp;└ ${escapeHtml(sub.name)}</option>`;
         });
     });
 
     // 分类弹窗父级下拉（只显示一级分类）
     catParent.innerHTML = '<option value="">无（作为一级分类）</option>';
     topLevel.forEach(cat => {
-      catParent.innerHTML += `<option value="${cat.id}">${cat.name}</option>`;
+      catParent.innerHTML += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
     });
   }
 
@@ -171,13 +186,13 @@ document.addEventListener('DOMContentLoaded', () => {
     productTbl.innerHTML = products.map(p => `
       <tr>
         <td>${p.id}</td>
-        <td><img src="${p.image}" alt="${p.name}" class="tbl-img" loading="lazy"></td>
+        <td><img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.name)}" class="tbl-img" loading="lazy"></td>
         <td>
-          ${p.name}
-          ${p.category_id && catMap[p.category_id] ? `<div class="tbl-cat">${catMap[p.category_id]}</div>` : ''}
+          ${escapeHtml(p.name)}
+          ${p.category_id && catMap[p.category_id] ? `<div class="tbl-cat">${escapeHtml(catMap[p.category_id])}</div>` : ''}
         </td>
         <td>¥${p.price}</td>
-        <td>${p.tag ? `<span class="badge">${p.tag}</span>` : '-'}</td>
+        <td>${p.tag ? `<span class="badge">${escapeHtml(p.tag)}</span>` : '-'}</td>
         <td>
           <div class="actions">
             <button class="btn btn--sm btn--primary" data-edit="${p.id}">编辑</button>
@@ -270,6 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await fetch(url, { method, headers, body: formData });
       const data = await res.json();
+      if (res.status === 401) { doLogout(); throw new Error('登录已过期，请重新登录'); }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       closeModal();
       loadProducts();
@@ -446,7 +462,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const topLevel = allCategories.filter(c => !c.parent_id);
     let html = '<option value="">全部父级（显示所有）</option>';
     topLevel.forEach(cat => {
-      html += `<option value="${cat.id}">${cat.name}</option>`;
+      html += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
     });
     catParentFilter.innerHTML = html;
     catParentFilter.value = currentParentFilter;
@@ -509,13 +525,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const parentName = parentMap[currentParentFilter] || '';
       if (filtered.length) {
         filterInfo.innerHTML = `
-          <span class="filter-info__label">📂 当前筛选：${parentName} 的子分类</span>
+          <span class="filter-info__label">📂 当前筛选：${escapeHtml(parentName)} 的子分类</span>
           <span style="color:#64748b">（共 ${filtered.length} 个）</span>
           <button class="filter-info__clear" id="filterClear">✕ 清除筛选</button>
         `;
       } else {
         filterInfo.innerHTML = `
-          <span class="filter-info__label">📂 ${parentName} 下暂无子分类</span>
+          <span class="filter-info__label">📂 ${escapeHtml(parentName)} 下暂无子分类</span>
           <button class="filter-info__clear" id="filterClear">✕ 清除筛选</button>
         `;
       }
@@ -546,9 +562,9 @@ document.addEventListener('DOMContentLoaded', () => {
     categoryTable.innerHTML = sorted.map(cat => `
       <tr>
         <td>${cat.id}</td>
-        <td>${cat.name}</td>
+        <td>${escapeHtml(cat.name)}</td>
         <td>${cat.parent_id && parentMap[cat.parent_id]
-          ? `<span class="cat-parent-badge">${parentMap[cat.parent_id]}</span>`
+          ? `<span class="cat-parent-badge">${escapeHtml(parentMap[cat.parent_id])}</span>`
           : '<span style="color:#94a3b8">—</span>'}</td>
         <td>${cat.sort ?? 0}</td>
         <td>

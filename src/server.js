@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const sharp = require('sharp');
 const db = require('./db');
+const bcrypt = require('bcryptjs');
 
 const app = express();
 const PORT = 3000;
@@ -43,36 +44,119 @@ app.use(express.json());
 // ===== 图片缩放 =====
 const PRODUCT_IMG_SIZE = 500; // 商品图片正方形边长
 
+// 缩放失败时抛错（调用方负责删除文件并返回 400），不再静默保留原图
 async function resizeProductImage(filePath) {
-  try {
-    const resizedPath = filePath + '.tmp';
-    await sharp(filePath)
-      .resize(PRODUCT_IMG_SIZE, PRODUCT_IMG_SIZE, { fit: 'contain', background: { r: 255, g: 255, b: 255 } })
-      .jpeg({ quality: 85 })
-      .toFile(resizedPath);
-    fs.renameSync(resizedPath, filePath);
-  } catch (err) {
-    console.error('图片缩放失败:', err.message);
-    // 缩放失败不阻断流程，保留原图
-  }
+  const resizedPath = filePath + '.tmp';
+  await sharp(filePath)
+    .resize(PRODUCT_IMG_SIZE, PRODUCT_IMG_SIZE, { fit: 'contain', background: { r: 255, g: 255, b: 255 } })
+    .jpeg({ quality: 85 })
+    .toFile(resizedPath);
+  fs.renameSync(resizedPath, filePath);
 }
 
 // ===== 简易 Token 管理 =====
-const tokens = new Map(); // token → { username, expires }
+const tokens = new Map(); // token → { username, role: 'admin'|'user', expires }
 
-function authMiddleware(req, res, next) {
+function parseToken(req) {
   const token = req.headers.authorization?.replace('Bearer ', '');
-  if (!token || !tokens.has(token)) {
-    return res.status(401).json({ error: '未登录或登录已过期' });
-  }
+  if (!token || !tokens.has(token)) return null;
   const session = tokens.get(token);
   if (Date.now() > session.expires) {
     tokens.delete(token);
-    return res.status(401).json({ error: '登录已过期，请重新登录' });
+    return null;
+  }
+  return session;
+}
+
+// 带 Authorization 头但 token 无效/过期 → 返回 401，避免静默降级为匿名
+function invalidToken(req, session) {
+  return req.headers.authorization && !session;
+}
+
+// ===== 匿名访客标识（guestId cookie） =====
+// 每个未登录访客拥有独立购物车，不再全站共享
+function getCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach(p => {
+    const i = p.indexOf('=');
+    if (i > -1) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+
+function getGuestId(req, res) {
+  const gid = getCookies(req).guest_id;
+  if (gid && gid.length >= 16 && /^[a-f0-9]+$/i.test(gid)) return gid;
+  const newGid = crypto.randomBytes(16).toString('hex');
+  res.setHeader('Set-Cookie', `guest_id=${newGid}; Path=/; HttpOnly; Max-Age=${60 * 60 * 24 * 30}`);
+  return newGid;
+}
+
+// 当前购物车归属：登录用户按 user_id，匿名按 guest_id
+function cartOwnerWhere(req, res) {
+  const session = parseToken(req);
+  if (session && session.role === 'user') {
+    return { sql: 'user_id = ?', params: [session.userId] };
+  }
+  return { sql: 'guest_id = ?', params: [getGuestId(req, res)] };
+}
+
+function authMiddleware(req, res, next) {
+  const session = parseToken(req);
+  if (!session || session.role !== 'admin') {
+    return res.status(401).json({ error: '未登录或登录已过期' });
   }
   req.admin = session;
   next();
 }
+
+function userMiddleware(req, res, next) {
+  const session = parseToken(req);
+  if (!session) {
+    return res.status(401).json({ error: '请先登录' });
+  }
+  req.user = session;
+  next();
+}
+
+// ==================== 用户注册 & 登录 ====================
+
+// 注册
+app.post('/api/auth/register', (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !username.trim()) return res.status(400).json({ error: '请输入用户名' });
+  if (username.trim().length < 2 || username.trim().length > 20) return res.status(400).json({ error: '用户名需 2-20 个字符' });
+  if (!password || password.length < 6) return res.status(400).json({ error: '密码至少 6 位' });
+
+  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username.trim());
+  if (existing) return res.status(400).json({ error: '用户名已被注册' });
+
+  const hash = bcrypt.hashSync(password, 10);
+  db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run(username.trim(), hash);
+  res.json({ ok: true });
+});
+
+// 登录
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: '请输入用户名和密码' });
+
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    return res.status(401).json({ error: '用户名或密码错误' });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  tokens.set(token, { username: user.username, role: 'user', userId: user.id, expires: Date.now() + 8 * 3600 * 1000 });
+  res.json({ token, username: user.username });
+});
+
+// 退出登录
+app.post('/api/auth/logout', userMiddleware, (req, res) => {
+  const token = req.headers.authorization.replace('Bearer ', '');
+  tokens.delete(token);
+  res.json({ ok: true });
+});
 
 // ==================== 用户端 API ====================
 
@@ -115,10 +199,11 @@ app.get('/api/products', (req, res) => {
     }
   }
 
-  // 搜索
+  // 搜索（转义 LIKE 通配符）
   if (q) {
-    sql += ' AND name LIKE ?';
-    params.push(`%${q}%`);
+    const escaped = q.replace(/[\\%_]/g, ch => '\\' + ch);
+    sql += " AND name LIKE ? ESCAPE '\\'";
+    params.push(`%${escaped}%`);
   }
 
   sql += ' ORDER BY id';
@@ -135,12 +220,15 @@ app.get('/api/products/:id', (req, res) => {
 
 // ==================== 购物车 API ====================
 
-// 获取购物车
+// 获取购物车（登录用户按 user_id，匿名访客按 guest_id cookie 隔离）
 app.get('/api/cart', (req, res) => {
-  const items = db.prepare(`
-    SELECT c.id, c.product_id, c.qty, p.name, p.price, p.image
-    FROM cart c JOIN products p ON p.id = c.product_id
-  `).all();
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+  const { sql, params } = cartOwnerWhere(req, res);
+  const sqlText = `SELECT c.id, c.product_id, c.qty, p.name, p.price, p.image FROM cart c JOIN products p ON p.id = c.product_id WHERE ${sql}`;
+  const items = db.prepare(sqlText).all(...params);
   res.json(items);
 });
 
@@ -152,54 +240,101 @@ app.post('/api/cart', (req, res) => {
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(product_id);
   if (!product) return res.status(404).json({ error: '商品不存在' });
 
-  const existing = db.prepare('SELECT * FROM cart WHERE product_id = ?').get(product_id);
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+
+  const { sql, params } = cartOwnerWhere(req, res);
+
+  const existing = db.prepare(`SELECT id FROM cart WHERE product_id = ? AND ${sql}`).get(product_id, ...params);
   if (existing) {
-    db.prepare('UPDATE cart SET qty = qty + 1 WHERE product_id = ?').run(product_id);
+    db.prepare(`UPDATE cart SET qty = qty + 1 WHERE product_id = ? AND ${sql}`).run(product_id, ...params);
   } else {
-    db.prepare('INSERT INTO cart (product_id, qty) VALUES (?, 1)').run(product_id);
+    const col = sql === 'user_id = ?' ? 'user_id' : 'guest_id';
+    db.prepare(`INSERT INTO cart (${col}, product_id, qty) VALUES (?, ?, 1)`).run(...params, product_id);
   }
   res.json({ ok: true });
 });
 
-// 修改数量
+// 修改数量（只允许操作当前归属的购物车项）
 app.patch('/api/cart/:id', (req, res) => {
-  const { qty } = req.body;
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+
+  const { sql, params } = cartOwnerWhere(req, res);
+  const item = db.prepare(`SELECT id FROM cart WHERE id = ? AND ${sql}`).get(req.params.id, ...params);
+  if (!item) return res.status(404).json({ error: '购物车项不存在' });
+
+  const rawQty = req.body.qty;
+  if (rawQty === undefined || rawQty === null || rawQty === '') {
+    return res.status(400).json({ error: '缺少数量' });
+  }
+  const qty = Number(rawQty);
+  if (!Number.isInteger(qty)) {
+    return res.status(400).json({ error: '数量必须是整数' });
+  }
   if (qty < 1) {
-    db.prepare('DELETE FROM cart WHERE id = ?').run(req.params.id);
+    // 数量 ≤ 0 → 移除该购物车项
+    db.prepare(`DELETE FROM cart WHERE id = ? AND ${sql}`).run(req.params.id, ...params);
     return res.json({ ok: true, removed: true });
   }
-  db.prepare('UPDATE cart SET qty = ? WHERE id = ?').run(qty, req.params.id);
+  db.prepare(`UPDATE cart SET qty = ? WHERE id = ? AND ${sql}`).run(qty, req.params.id, ...params);
   res.json({ ok: true });
 });
 
-// 移除单项
+// 移除单项（只允许操作当前归属的购物车项）
 app.delete('/api/cart/:id', (req, res) => {
-  db.prepare('DELETE FROM cart WHERE id = ?').run(req.params.id);
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+
+  const { sql, params } = cartOwnerWhere(req, res);
+  const result = db.prepare(`DELETE FROM cart WHERE id = ? AND ${sql}`).run(req.params.id, ...params);
+  if (result.changes === 0) return res.status(404).json({ error: '购物车项不存在' });
   res.json({ ok: true });
 });
 
-// 清空购物车
+// 清空当前归属的购物车
 app.delete('/api/cart', (req, res) => {
-  db.prepare('DELETE FROM cart').run();
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+
+  const { sql, params } = cartOwnerWhere(req, res);
+  db.prepare(`DELETE FROM cart WHERE ${sql}`).run(...params);
   res.json({ ok: true });
 });
 
 // ==================== 用户身份 API ====================
 
-// 获取当前用户角色（前台调用，检测是否为管理员）
+// 获取当前用户角色（前台调用，检测登录状态）
 app.get('/api/user/profile', (req, res) => {
-  const token = req.headers.authorization?.replace('Bearer ', '');
-  if (!token || !tokens.has(token)) {
-    // 未登录 → 普通用户
+  const session = parseToken(req);
+  if (invalidToken(req, session)) {
+    return res.status(401).json({ error: '登录已过期，请重新登录' });
+  }
+  if (!session) {
     return res.json({ success: true, data: { role: 'user' } });
   }
-  const session = tokens.get(token);
-  if (Date.now() > session.expires) {
-    tokens.delete(token);
-    return res.json({ success: true, data: { role: 'user' } });
+  if (session.role === 'admin') {
+    return res.json({ success: true, data: { role: 'admin', username: session.username } });
   }
-  res.json({ success: true, data: { role: 'admin', username: session.username } });
+  res.json({ success: true, data: { role: 'user', username: session.username } });
 });
+
+// ===== 管理员密码升级：明文 → bcrypt（旧库一次性迁移） =====
+const adminRows = db.prepare('SELECT id, username, password FROM admins').all();
+for (const a of adminRows) {
+  if (!a.password.startsWith('$2')) {
+    db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(bcrypt.hashSync(a.password, 10), a.id);
+    console.log(`✓ 管理员 ${a.username} 的密码已升级为 bcrypt 哈希`);
+  }
+}
 
 // ==================== 管理员 API ====================
 
@@ -208,12 +343,13 @@ app.post('/api/admin/login', (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: '请输入用户名和密码' });
 
-  const admin = db.prepare('SELECT * FROM admins WHERE username = ? AND password = ?')
-    .get(username, password);
-  if (!admin) return res.status(401).json({ error: '用户名或密码错误' });
+  const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
+  if (!admin || !bcrypt.compareSync(password, admin.password)) {
+    return res.status(401).json({ error: '用户名或密码错误' });
+  }
 
   const token = crypto.randomBytes(32).toString('hex');
-  tokens.set(token, { username: admin.username, expires: Date.now() + 8 * 3600 * 1000 });
+  tokens.set(token, { username: admin.username, role: 'admin', expires: Date.now() + 8 * 3600 * 1000 });
   res.json({ token, username: admin.username });
 });
 
@@ -314,16 +450,28 @@ app.get('/api/admin/products', authMiddleware, (req, res) => {
 
 // 新增商品（支持图片上传）
 app.post('/api/admin/products', authMiddleware, upload.single('imageFile'), async (req, res) => {
-  const { name, price, tag, specs, category_id } = req.body;
-  if (!name || !price) return res.status(400).json({ error: '商品名和价格不能为空' });
+  const { name, price } = req.body;
+  if (!name || !String(name).trim()) return res.status(400).json({ error: '商品名不能为空' });
 
-  // 缩放上传的图片
-  if (req.file) await resizeProductImage(req.file.path);
+  const priceNum = Number(price);
+  if (!Number.isFinite(priceNum) || priceNum < 0) {
+    return res.status(400).json({ error: '价格无效' });
+  }
+
+  // 缩放上传的图片；文件不是有效图片时删除并拒绝
+  if (req.file) {
+    try {
+      await resizeProductImage(req.file.path);
+    } catch (err) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
+    }
+  }
 
   const image = req.file ? `/uploads/${req.file.filename}` : (req.body.image || '');
-  const cid = category_id ? Number(category_id) : null;
+  const cid = req.body.category_id ? Number(req.body.category_id) : null;
   const result = db.prepare('INSERT INTO products (name, price, image, tag, specs, category_id) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(name, Number(price), image, tag || '', specs || '', cid);
+    .run(String(name).trim(), priceNum, image, req.body.tag || '', req.body.specs || '', cid);
   res.json({ ok: true, id: result.lastInsertRowid });
 });
 
@@ -333,8 +481,24 @@ app.put('/api/admin/products/:id', authMiddleware, upload.single('imageFile'), a
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
   if (!product) return res.status(404).json({ error: '商品不存在' });
 
-  // 缩放上传的图片
-  if (req.file) await resizeProductImage(req.file.path);
+  // 价格校验（仅当提交了价格时）
+  let priceNum = product.price;
+  if (price !== undefined && price !== '') {
+    priceNum = Number(price);
+    if (!Number.isFinite(priceNum) || priceNum < 0) {
+      return res.status(400).json({ error: '价格无效' });
+    }
+  }
+
+  // 缩放上传的图片；文件不是有效图片时删除并拒绝
+  if (req.file) {
+    try {
+      await resizeProductImage(req.file.path);
+    } catch (err) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
+    }
+  }
 
   // 新上传的图片优先，否则保留旧图
   const image = req.file ? `/uploads/${req.file.filename}` : (req.body.image || product.image);
@@ -342,8 +506,8 @@ app.put('/api/admin/products/:id', authMiddleware, upload.single('imageFile'), a
 
   db.prepare('UPDATE products SET name = ?, price = ?, image = ?, tag = ?, specs = ?, category_id = ? WHERE id = ?')
     .run(
-      name || product.name,
-      price !== undefined ? Number(price) : product.price,
+      (name !== undefined && String(name).trim() !== '') ? String(name).trim() : product.name,
+      priceNum,
       image,
       tag !== undefined ? tag : product.tag,
       specs !== undefined ? specs : product.specs,
@@ -360,6 +524,11 @@ app.delete('/api/admin/products/:id', authMiddleware, (req, res) => {
 
   db.prepare('DELETE FROM cart WHERE product_id = ?').run(req.params.id);
   db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
+
+  // 清理上传的图片文件（仅限 uploads 目录内的文件，path.basename 防路径穿越）
+  if (product.image && product.image.startsWith('/uploads/')) {
+    fs.unlink(path.join(UPLOADS_DIR, path.basename(product.image)), () => {});
+  }
   res.json({ ok: true });
 });
 
