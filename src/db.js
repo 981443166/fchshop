@@ -14,18 +14,33 @@ const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-// ===== 迁移：为已有 categories 表添加 sort 列 =====
-try {
-  db.exec('ALTER TABLE categories ADD COLUMN sort INTEGER DEFAULT 0');
-} catch {
-  // 列已存在，忽略
+// ===== 迁移辅助：仅当列缺失时执行 DDL（避免 try/catch 吞掉真实错误） =====
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(column)) db.exec(ddl);
 }
 
-try {
-  db.exec('ALTER TABLE products ADD COLUMN specs TEXT DEFAULT \'\'');
-} catch {
-  // 列已存在，忽略
+// ===== 迁移：为已有 categories 表添加 sort 列 =====
+ensureColumn('categories', 'sort', 'ALTER TABLE categories ADD COLUMN sort INTEGER DEFAULT 0');
+
+ensureColumn('products', 'specs', "ALTER TABLE products ADD COLUMN specs TEXT DEFAULT ''");
+
+// ===== 迁移：商品展示增强字段 =====
+// original_price 划线原价 / description 详情描述 / created_at 创建时间（最新上架排序）
+// stock 库存（NULL=不显示，0=售罄，>0=有货）/ images 附加图 JSON 数组
+// 注意：ALTER TABLE ADD COLUMN 不允许非恒定默认值，created_at 先用常量，再回填现有行
+ensureColumn('products', 'original_price', 'ALTER TABLE products ADD COLUMN original_price REAL DEFAULT NULL');
+
+ensureColumn('products', 'description', "ALTER TABLE products ADD COLUMN description TEXT DEFAULT ''");
+
+ensureColumn('products', 'created_at', "ALTER TABLE products ADD COLUMN created_at TEXT DEFAULT ''");
+if (db.prepare("SELECT COUNT(*) AS cnt FROM products WHERE created_at = ''").get().cnt > 0) {
+  db.prepare("UPDATE products SET created_at = datetime('now','localtime') WHERE created_at = ''").run();
 }
+
+ensureColumn('products', 'stock', 'ALTER TABLE products ADD COLUMN stock INTEGER DEFAULT NULL');
+
+ensureColumn('products', 'images', "ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'");
 
 // ===== 建表 =====
 db.exec(`
@@ -38,13 +53,18 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS products (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT    NOT NULL,
-    price       REAL    NOT NULL,
-    image       TEXT    NOT NULL,
-    tag         TEXT    DEFAULT '',
-    specs       TEXT    DEFAULT '',
-    category_id INTEGER DEFAULT NULL,
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT    NOT NULL,
+    price          REAL    NOT NULL,
+    image          TEXT    NOT NULL,
+    tag            TEXT    DEFAULT '',
+    specs          TEXT    DEFAULT '',
+    category_id    INTEGER DEFAULT NULL,
+    original_price REAL    DEFAULT NULL,
+    description    TEXT    DEFAULT '',
+    created_at     TEXT    DEFAULT (datetime('now','localtime')),
+    stock          INTEGER DEFAULT NULL,
+    images         TEXT    DEFAULT '[]',
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
   );
 

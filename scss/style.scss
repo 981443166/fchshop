@@ -1027,3 +1027,162 @@ img { max-width: 100%; display: block; }
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+// =============================================
+//  商品卡片：划线价 / 折扣角标 / 售罄
+// =============================================
+.product-card {
+  &__orig {
+    font-size: 14px;
+    font-weight: 400;
+    color: $color-muted;
+    margin-left: 8px;
+  }
+
+  &__badge {
+    position: absolute; top: 8px; right: 8px;
+    background: #ef4444;
+    color: $color-white;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 4px;
+
+    &--soldout {
+      background: #64748b;
+    }
+  }
+
+  &--soldout {
+    .product-card__img { opacity: .55; }
+    .product-card__price { color: $color-muted; }
+
+    .btn {
+      background: #e2e8f0;
+      border-color: #e2e8f0;
+      color: $color-muted;
+      cursor: not-allowed;
+    }
+  }
+}
+
+// =============================================
+//  加载更多
+// =============================================
+.load-more-wrap {
+  text-align: center;
+  padding: 8px 0 40px;
+}
+
+.load-more {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 10px 40px;
+  border: 1px solid $color-border;
+  border-radius: 20px;
+  background: $color-white;
+  color: $color-text;
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color .15s, color .15s;
+
+  &:hover {
+    border-color: $color-primary;
+    color: $color-primary;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: .7;
+  }
+}
+
+// =============================================
+//  详情弹窗：面包屑 / 相册 / 价格 / 库存 / 描述
+// =============================================
+.detail-panel {
+  &__crumb {
+    font-size: 13px;
+    color: $color-muted;
+    margin-bottom: 16px;
+
+    &-cat { color: $color-primary; }
+  }
+
+  &__thumbs {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  &__thumb {
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    border: 2px solid $color-border;
+    border-radius: 6px;
+    cursor: pointer;
+    opacity: .7;
+    transition: opacity .15s, border-color .15s;
+
+    &:hover { opacity: 1; }
+
+    &.is-active {
+      border-color: $color-primary;
+      opacity: 1;
+    }
+  }
+
+  &__orig {
+    font-size: 16px;
+    font-weight: 400;
+    color: $color-muted;
+    margin-left: 10px;
+  }
+
+  &__discount {
+    display: inline-block;
+    margin-left: 10px;
+    vertical-align: middle;
+    background: #ef4444;
+    color: $color-white;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+
+  &__stock {
+    font-size: 13px;
+    color: #16a34a;
+    margin-bottom: 12px;
+
+    &--soldout {
+      color: #ef4444;
+    }
+  }
+
+  &__desc {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid $color-border;
+
+    &-title {
+      font-size: 16px;
+      margin-bottom: 10px;
+    }
+
+    p {
+      font-size: 14px;
+      color: $color-muted;
+      line-height: 1.8;
+      white-space: normal;
+      word-break: break-word;
+    }
+  }
+}
+
+// 详情弹窗价格区对齐（现价 + 划线价 + 折扣）
+.detail-panel__price {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}

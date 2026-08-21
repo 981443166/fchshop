@@ -27,12 +27,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const modalSave    = document.getElementById('modalSave');
   const prodName      = document.getElementById('prodName');
   const prodPrice     = document.getElementById('prodPrice');
+  const prodOriginalPrice = document.getElementById('prodOriginalPrice');
+  const prodStock     = document.getElementById('prodStock');
   const prodImageFile = document.getElementById('prodImageFile');
   const imgPreview    = document.getElementById('imgPreview');
   const imgPreviewSrc = document.getElementById('imgPreviewSrc');
+  const prodImageFiles = document.getElementById('prodImageFiles');
+  const imgList       = document.getElementById('imgList');
   const prodCategory  = document.getElementById('prodCategory');
   const prodTag       = document.getElementById('prodTag');
   const prodSpecs     = document.getElementById('prodSpecs');
+  const prodDesc      = document.getElementById('prodDesc');
 
   // ===== DOM 引用 — 分类面板 & 弹窗 =====
   const catParentFilter = document.getElementById('catParentFilter');
@@ -204,16 +209,71 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ===== 商品弹窗 =====
+  // 附加图状态：keptExtras = 已上传保留的附加图路径；pendingFiles = 新选择的待上传文件
+  let keptExtras = [];
+  let pendingFiles = [];
+
+  // 渲染附加图列表（缩略图 + 删除按钮）
+  function renderImgList() {
+    if (keptExtras.length === 0 && pendingFiles.length === 0) {
+      imgList.innerHTML = '<p class="modal__hint">暂无附加图片</p>';
+      return;
+    }
+    const keptHtml = keptExtras.map((url, i) => `
+      <div class="modal__img-item">
+        <img src="${escapeHtml(url)}" alt="附加图${i + 1}">
+        <button type="button" class="modal__img-remove" data-keep="${i}" title="移除">&times;</button>
+      </div>
+    `).join('');
+    const pendingHtml = pendingFiles.map((file, i) => `
+      <div class="modal__img-item">
+        <img src="${URL.createObjectURL(file)}" alt="新图${i + 1}">
+        <button type="button" class="modal__img-remove" data-pending="${i}" title="移除">&times;</button>
+      </div>
+    `).join('');
+    imgList.innerHTML = keptHtml + pendingHtml;
+  }
+
+  imgList.addEventListener('click', e => {
+    const keepBtn = e.target.closest('[data-keep]');
+    if (keepBtn) {
+      keptExtras.splice(Number(keepBtn.dataset.keep), 1);
+      renderImgList();
+      return;
+    }
+    const pendingBtn = e.target.closest('[data-pending]');
+    if (pendingBtn) {
+      pendingFiles.splice(Number(pendingBtn.dataset.pending), 1);
+      renderImgList();
+    }
+  });
+
+  // 选择附加图文件
+  prodImageFiles.addEventListener('change', () => {
+    const files = Array.from(prodImageFiles.files || []);
+    pendingFiles.push(...files);
+    prodImageFiles.value = ''; // 允许重复选择同一文件
+    renderImgList();
+  });
+
   async function openModal(title, product = null) {
     modalTitle.textContent = title;
     if (product) {
       editingId = product.id;
       prodName.value  = product.name;
       prodPrice.value = product.price;
+      prodOriginalPrice.value = product.original_price ?? '';
+      prodStock.value = product.stock ?? '';
       prodCategory.value = product.category_id || '';
       prodTag.value   = product.tag;
       prodSpecs.value = product.specs || '';
+      prodDesc.value  = product.description || '';
       prodImageFile.value = ''; // 清除文件选择
+      // 已有附加图（JSON 字符串 → 数组）
+      try { keptExtras = JSON.parse(product.images || '[]'); } catch { keptExtras = []; }
+      if (!Array.isArray(keptExtras)) keptExtras = [];
+      pendingFiles = [];
+      renderImgList();
       // 显示已有图片预览
       if (product.image) {
         imgPreviewSrc.src = product.image;
@@ -224,9 +284,13 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       editingId = null;
       prodName.value = prodPrice.value = prodTag.value = prodSpecs.value = '';
+      prodOriginalPrice.value = prodStock.value = prodDesc.value = '';
       prodCategory.value = '';
       prodImageFile.value = '';
       imgPreview.style.display = 'none';
+      keptExtras = [];
+      pendingFiles = [];
+      renderImgList();
     }
     modalOverlay.classList.add('is-open');
     modal.classList.add('is-open');
@@ -267,6 +331,12 @@ document.addEventListener('DOMContentLoaded', () => {
     formData.append('tag', prodTag.value.trim());
     formData.append('specs', prodSpecs.value.trim());
     formData.append('category_id', prodCategory.value || '');
+    formData.append('original_price', prodOriginalPrice.value.trim());
+    formData.append('stock', prodStock.value.trim());
+    formData.append('description', prodDesc.value.trim());
+    // 附加图：保留的已上传路径（JSON）+ 新选择的文件
+    formData.append('images', JSON.stringify(keptExtras));
+    pendingFiles.forEach(file => formData.append('imageFiles', file));
 
     const file = prodImageFile.files[0];
     if (file) {

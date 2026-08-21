@@ -80,6 +80,7 @@
       <label class="sort-bar__label" for="sortSelect">排序：</label>
       <select class="sort-bar__select" id="sortSelect">
         <option value="">默认排序</option>
+        <option value="new">最新上架</option>
         <option value="price-asc">价格从低到高</option>
         <option value="price-desc">价格从高到低</option>
         <option value="name-asc">名称 A → Z</option>
@@ -97,6 +98,11 @@
   <main class="container products" id="products">
     <p class="products__loading">加载中...</p>
   </main>
+
+  <!-- 加载更多 -->
+  <div class="load-more-wrap">
+    <button class="load-more" id="loadMoreBtn" style="display:none">加载更多</button>
+  </div>
 
   <!-- 页脚 -->
   <footer class="footer">

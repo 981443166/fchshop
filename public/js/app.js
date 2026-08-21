@@ -5,7 +5,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let cart = [];
   let currentCategoryId = ''; // 当前选中分类 ID（空 = 全部）
   let categories = [];
-  let currentProducts = [];   // 当前加载的商品（用于前端排序 + 筛选）
   let currentSubCatId  = '';  // 当前子分类筛选 ID
 
   // ===== DOM 引用 =====
@@ -25,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const catMorePanel = document.getElementById('catMorePanel');
   const sortSelect   = document.getElementById('sortSelect');
   const subCatFilter = document.getElementById('subCatFilter');
+  const loadMoreBtn  = document.getElementById('loadMoreBtn');
   const detailOverlay = document.getElementById('detailOverlay');
   const detailPanel   = document.getElementById('detailPanel');
   const detailClose   = document.getElementById('detailClose');
@@ -57,6 +57,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const res = await fetch(url, { headers, ...options });
     if (!res.ok) throw new Error(`API ${res.status}`);
     return res.json();
+  }
+
+  // ===== 价格格式化（千分位 + 两位小数） =====
+  function formatPrice(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return String(n ?? '');
+    return num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // 规格小标签（卡片用）
+  function specsTagsHtml(specs) {
+    if (!specs) return '';
+    return `<div class="product-card__specs">${String(specs).split(',').map(s => `<span class="product-card__spec">${escapeHtml(s.trim())}</span>`).join('')}</div>`;
+  }
+
+  // 附加图列表解析（JSON 字符串 → 路径数组）
+  function parseImagesJson(str) {
+    let list = [];
+    try { list = JSON.parse(str || '[]'); } catch { list = []; }
+    if (!Array.isArray(list)) list = [];
+    return list.filter(u => typeof u === 'string' && u);
   }
 
   // ===== 加载分类导航 =====
@@ -203,7 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const catId = item.dataset.catId || '';
     highlightCategory(catId);
     currentSubCatId = ''; // 切换主分类时重置子分类筛选
-    loadProducts(searchInput.value, catId).then(() => populateSubCatFilter());
+    loadProducts(true).then(() => populateSubCatFilter());
     closeMorePanel();
   });
 
@@ -226,7 +247,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const catId = item.dataset.catId || '';
     highlightCategory(catId);
     currentSubCatId = ''; // 切换主分类时重置子分类筛选
-    loadProducts(searchInput.value, catId).then(() => populateSubCatFilter());
+    loadProducts(true).then(() => populateSubCatFilter());
   });
 
   // ===== 辅助：在嵌套分类中查找 =====
@@ -281,84 +302,103 @@ document.addEventListener('DOMContentLoaded', () => {
     subCatFilter.value = currentSubCatId;
   }
 
-  // ===== 组合筛选 + 排序 + 渲染 =====
-  function applyFiltersAndSort() {
-    let filtered = [...currentProducts];
+  // ===== 商品卡片模板 =====
+  // 划线价 + 折扣角标 + 售罄置灰（stock === 0）
+  function productCardHtml(p) {
+    const hasDiscount = p.original_price && Number(p.original_price) > Number(p.price);
+    const discount = hasDiscount ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+    const soldOut = p.stock === 0;
 
-    // 1. 子分类筛选（客户端）
-    if (currentSubCatId) {
-      filtered = filtered.filter(p => p.category_id === Number(currentSubCatId));
-    }
+    const priceHtml = hasDiscount
+      ? `<p class="product-card__price">¥${formatPrice(p.price)}<s class="product-card__orig">¥${formatPrice(p.original_price)}</s></p>`
+      : `<p class="product-card__price">¥${formatPrice(p.price)}</p>`;
 
-    // 2. 排序
-    const sorted = sortProducts(filtered, sortSelect.value);
+    const badge = soldOut
+      ? '<span class="product-card__badge product-card__badge--soldout">已售罄</span>'
+      : (discount > 0 ? `<span class="product-card__badge">-${discount}%</span>` : '');
 
-    // 3. 渲染
-    renderProducts(sorted);
+    return `
+      <div class="product-card${soldOut ? ' product-card--soldout' : ''}" data-id="${p.id}">
+        <div class="product-card__img">
+          <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.name)}" loading="lazy">
+          ${p.tag ? `<span class="product-card__tag">${escapeHtml(p.tag)}</span>` : ''}
+          ${badge}
+        </div>
+        <div class="product-card__body">
+          <h3 class="product-card__name">${escapeHtml(p.name)}</h3>
+          ${priceHtml}
+          ${specsTagsHtml(p.specs)}
+          <button class="btn btn--primary btn--block product-card__add" data-id="${p.id}" ${soldOut ? 'disabled' : ''}>${soldOut ? '已售罄' : '加入购物车'}</button>
+        </div>
+      </div>
+    `;
   }
 
-  // ===== 排序逻辑 =====
-  function sortProducts(products, sortKey) {
-    const sorted = [...products];
-    switch (sortKey) {
-      case 'price-asc':
-        sorted.sort((a, b) => a.price - b.price);
-        break;
-      case 'price-desc':
-        sorted.sort((a, b) => b.price - a.price);
-        break;
-      case 'name-asc':
-        sorted.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-        break;
-      case 'name-desc':
-        sorted.sort((a, b) => b.name.localeCompare(a.name, 'zh-CN'));
-        break;
-      default:
-        // 默认排序 — 保持原始顺序
-        break;
-    }
-    return sorted;
-  }
-
-  function renderProducts(products) {
-    if (products.length === 0) {
-      productsEl.innerHTML = '<p class="products__empty">没有找到匹配的商品</p>';
+  // ===== 渲染商品列表（append = 分页追加） =====
+  function renderProducts(items, append = false) {
+    if (items.length === 0) {
+      if (!append) productsEl.innerHTML = '<p class="products__empty">没有找到匹配的商品</p>';
       return;
     }
-
-    productsEl.innerHTML = products
-      .map(p => `
-        <div class="product-card" data-id="${p.id}">
-          <div class="product-card__img">
-            <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.name)}" loading="lazy">
-            ${p.tag ? `<span class="product-card__tag">${escapeHtml(p.tag)}</span>` : ''}
-          </div>
-          <div class="product-card__body">
-            <h3 class="product-card__name">${escapeHtml(p.name)}</h3>
-            <p class="product-card__price">¥${p.price}</p>
-            ${p.specs ? `<div class="product-card__specs">${p.specs.split(',').map(s => `<span class="product-card__spec">${escapeHtml(s.trim())}</span>`).join('')}</div>` : ''}
-            <button class="btn btn--primary btn--block product-card__add" data-id="${p.id}">加入购物车</button>
-          </div>
-        </div>
-      `)
-      .join('');
-  }
-
-  // ===== 加载商品 =====
-  async function loadProducts(filter = '', categoryId = '') {
-    productsEl.innerHTML = '<p class="products__loading">加载中...</p>';
-
-    try {
-      const params = new URLSearchParams();
-      if (filter) params.set('q', filter);
-      if (categoryId) params.set('categoryId', categoryId);
-
-      currentProducts = await api(`/api/products?${params.toString()}`);
-      applyFiltersAndSort();
-    } catch {
-      productsEl.innerHTML = '<p class="products__empty">加载失败，请刷新重试</p>';
+    const html = items.map(productCardHtml).join('');
+    if (append) {
+      productsEl.insertAdjacentHTML('beforeend', html);
+    } else {
+      productsEl.innerHTML = html;
     }
   }
+
+  // ===== 加载商品（排序/筛选在服务端；reset = 重置到第 1 页） =====
+  let currentPage = 1;
+  let hasMore = false;
+  let isLoading = false;
+
+  async function loadProducts(reset = true) {
+    if (isLoading) return;
+    isLoading = true;
+
+    if (reset) {
+      currentPage = 1;
+      productsEl.innerHTML = '<p class="products__loading">加载中...</p>';
+    }
+
+    const params = new URLSearchParams();
+    if (searchInput.value.trim()) params.set('q', searchInput.value.trim());
+    // 子分类优先，否则用主分类（含其子分类）
+    const catId = currentSubCatId || currentCategoryId;
+    if (catId) params.set('categoryId', catId);
+    if (sortSelect.value) params.set('sort', sortSelect.value);
+    params.set('page', currentPage);
+    params.set('pageSize', '12');
+
+    try {
+      const data = await api(`/api/products?${params.toString()}`);
+      const items = Array.isArray(data) ? data : data.items;
+      hasMore = Array.isArray(data) ? false : !!data.hasMore;
+      renderProducts(items, !reset);
+      updateLoadMoreBtn();
+    } catch {
+      if (reset) productsEl.innerHTML = '<p class="products__empty">加载失败，请刷新重试</p>';
+    } finally {
+      isLoading = false;
+    }
+  }
+
+  // ===== 加载更多按钮 =====
+  function updateLoadMoreBtn() {
+    loadMoreBtn.style.display = hasMore ? 'inline-flex' : 'none';
+  }
+
+  loadMoreBtn.addEventListener('click', async () => {
+    if (isLoading) return;
+    loadMoreBtn.textContent = '加载中...';
+    loadMoreBtn.disabled = true;
+    currentPage += 1;
+    await loadProducts(false);
+    loadMoreBtn.textContent = '加载更多';
+    loadMoreBtn.disabled = false;
+    updateLoadMoreBtn();
+  });
 
   // ===== 加载购物车 =====
   async function loadCart() {
@@ -379,7 +419,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <li class="cart-item">
             <span class="cart-item__name">${escapeHtml(item.name)}</span>
             <span class="cart-item__qty">x${item.qty}</span>
-            <span class="cart-item__price">¥${item.price * item.qty}</span>
+            <span class="cart-item__price">¥${formatPrice(item.price * item.qty)}</span>
             <button class="cart-item__remove" data-id="${item.id}">×</button>
           </li>
         `)
@@ -390,7 +430,7 @@ document.addEventListener('DOMContentLoaded', () => {
     cartCount.textContent = count;
 
     const total = cart.reduce((sum, i) => sum + i.price * i.qty, 0);
-    cartTotal.textContent = `¥${total}`;
+    cartTotal.textContent = `¥${formatPrice(total)}`;
   }
 
   async function addToCart(productId) {
@@ -446,25 +486,65 @@ document.addEventListener('DOMContentLoaded', () => {
     return html;
   }
 
-  // 渲染详情主体（大图 + 信息 + 同类推荐）
+  // 渲染详情主体（面包屑 + 相册 + 信息 + 描述 + 同类推荐）
   function renderDetailBody(product) {
-    const img = product.image
-      ? `<img class="detail-panel__img" src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" data-zoom="${escapeHtml(product.image)}" title="点击放大">`
+    // 相册：主图 + 附加图
+    const gallery = [product.image, ...parseImagesJson(product.images)].filter(Boolean);
+    const hasDiscount = product.original_price && Number(product.original_price) > Number(product.price);
+    const discount = hasDiscount ? Math.round((1 - product.price / product.original_price) * 100) : 0;
+    const soldOut = product.stock === 0;
+
+    const mainImg = gallery[0]
+      ? `<img class="detail-panel__img" src="${escapeHtml(gallery[0])}" alt="${escapeHtml(product.name)}" data-zoom="${escapeHtml(gallery[0])}" title="点击放大">`
       : `<div class="detail-panel__img detail-panel__img--empty">暂无图片</div>`;
+    const thumbs = gallery.length > 1
+      ? `<div class="detail-panel__thumbs">${gallery.map((src, i) => `
+          <img class="detail-panel__thumb${i === 0 ? ' is-active' : ''}" src="${escapeHtml(src)}" data-src="${escapeHtml(src)}" alt="图${i + 1}">
+        `).join('')}</div>`
+      : '';
+
+    // 价格区：现价 + 划线原价 + 折扣角标
+    const priceHtml = hasDiscount
+      ? `<p class="detail-panel__price">¥${formatPrice(product.price)}<s class="detail-panel__orig">¥${formatPrice(product.original_price)}</s>${discount > 0 ? `<span class="detail-panel__discount">-${discount}%</span>` : ''}</p>`
+      : `<p class="detail-panel__price">¥${formatPrice(product.price)}</p>`;
+
+    // 库存展示（stock 为 NULL 时不显示）
+    const stockHtml = product.stock !== null && product.stock !== undefined
+      ? `<p class="detail-panel__stock${soldOut ? ' detail-panel__stock--soldout' : ''}">${soldOut ? '已售罄' : `库存 ${product.stock} 件`}</p>`
+      : '';
+
+    const addBtn = soldOut
+      ? '<button class="btn btn--block detail-panel__add" disabled>已售罄</button>'
+      : `<button class="btn btn--primary btn--block detail-panel__add" data-id="${product.id}">加入购物车</button>`;
+
+    // 面包屑：首页 › 分类 › 商品名
+    const cat = product.category_id ? findCategoryById(product.category_id) : null;
+    const crumb = cat
+      ? `首页 › <span class="detail-panel__crumb-cat">${escapeHtml(cat.name)}</span> › ${escapeHtml(product.name)}`
+      : `首页 › ${escapeHtml(product.name)}`;
+
+    // 详情描述（保留换行）
+    const descHtml = product.description
+      ? `<div class="detail-panel__desc"><h4 class="detail-panel__desc-title">商品详情</h4><p>${escapeHtml(product.description).replace(/\n/g, '<br>')}</p></div>`
+      : '';
 
     detailBody.innerHTML = `
+      <nav class="detail-panel__crumb">${crumb}</nav>
       <div class="detail-panel__main">
         <div class="detail-panel__gallery">
-          ${img}
+          ${mainImg}
+          ${thumbs}
           ${product.tag ? `<span class="detail-panel__tag">${escapeHtml(product.tag)}</span>` : ''}
         </div>
         <div class="detail-panel__info">
           <h3 class="detail-panel__name">${escapeHtml(product.name)}</h3>
-          <p class="detail-panel__price">¥${product.price}</p>
+          ${priceHtml}
+          ${stockHtml}
           ${renderSpecs(product.specs)}
-          <button class="btn btn--primary btn--block detail-panel__add" data-id="${product.id}">加入购物车</button>
+          ${addBtn}
         </div>
       </div>
+      ${descHtml}
       <div class="detail-panel__related">
         <h4 class="detail-panel__related-title">同类推荐</h4>
         <div class="detail-panel__related-list" id="detailRelated">加载中...</div>
@@ -518,7 +598,7 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
           <div class="detail-panel__related-body">
             <p class="detail-panel__related-name">${escapeHtml(p.name)}</p>
-            <p class="detail-panel__related-price">¥${p.price}</p>
+            <p class="detail-panel__related-price">¥${formatPrice(p.price)}</p>
           </div>
         </div>
       `).join('');
@@ -539,6 +619,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 详情弹窗事件（委托）
   detailBody.addEventListener('click', e => {
+    // 缩略图切换主图
+    const thumb = e.target.closest('.detail-panel__thumb');
+    if (thumb) {
+      const main = detailBody.querySelector('.detail-panel__img[data-zoom]');
+      if (main) {
+        main.src = thumb.dataset.src;
+        main.setAttribute('data-zoom', thumb.dataset.src);
+      }
+      detailBody.querySelectorAll('.detail-panel__thumb').forEach(t => t.classList.toggle('is-active', t === thumb));
+      return;
+    }
     // 点击大图 → 放大查看
     const zoom = e.target.closest('[data-zoom]');
     if (zoom) { openLightbox(zoom.dataset.zoom); return; }
@@ -628,18 +719,18 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('此功能正在开发，请联系商家');
   });
 
-  // ===== 排序 + 筛选 事件 =====
-  sortSelect.addEventListener('change', () => applyFiltersAndSort());
+  // ===== 排序 + 筛选 事件（排序/筛选在服务端，重新加载） =====
+  sortSelect.addEventListener('change', () => loadProducts(true));
   subCatFilter.addEventListener('change', () => {
     currentSubCatId = subCatFilter.value;
-    applyFiltersAndSort();
+    loadProducts(true);
   });
 
   // ===== 搜索 =====
   let searchTimer;
   searchInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => loadProducts(searchInput.value, currentCategoryId), 200);
+    searchTimer = setTimeout(() => loadProducts(true), 200);
   });
 
   // ===== 管理员入口 =====

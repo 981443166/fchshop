@@ -54,6 +54,21 @@ async function resizeProductImage(filePath) {
   fs.renameSync(resizedPath, filePath);
 }
 
+// 解析附加图列表（JSON 字符串 → 数组），仅接受 uploads 目录内的路径（防路径穿越）
+function parseImages(str) {
+  let list = [];
+  try { list = JSON.parse(str || '[]'); } catch { list = []; }
+  if (!Array.isArray(list)) list = [];
+  return list.filter(u => typeof u === 'string' && u.startsWith('/uploads/'));
+}
+
+// 删除 uploads 目录内的图片文件（path.basename 防路径穿越）
+function removeUpload(url) {
+  if (url && url.startsWith('/uploads/')) {
+    fs.unlink(path.join(UPLOADS_DIR, path.basename(url)), () => {});
+  }
+}
+
 // ===== 简易 Token 管理 =====
 const tokens = new Map(); // token → { username, role: 'admin'|'user', expires }
 
@@ -172,12 +187,14 @@ app.get('/api/categories', (req, res) => {
   res.json(result);
 });
 
-// 获取全部商品（支持 ?q=xxx 搜索 和 ?categoryId=xxx 分类筛选）
+// 获取商品（支持 ?q= 搜索、?categoryId= 分类筛选、?sort= 排序、?page= 分页）
+// 无 page 参数 → 返回数组（兼容旧调用）；带 page → 返回 { items, total, page, pageSize, hasMore }
 app.get('/api/products', (req, res) => {
   const q = req.query.q || '';
   const categoryId = parseInt(req.query.categoryId) || 0;
+  const sort = req.query.sort || '';
 
-  let sql = 'SELECT * FROM products WHERE 1=1';
+  let where = ' WHERE 1=1';
   const params = [];
 
   // 分类筛选（含子分类）
@@ -190,11 +207,11 @@ app.get('/api/products', (req, res) => {
       const ids = db.prepare('SELECT id FROM categories WHERE parent_id = ?').all(categoryId)
         .map(c => c.id);
       ids.push(categoryId);
-      sql += ` AND category_id IN (${ids.map(() => '?').join(',')})`;
+      where += ` AND category_id IN (${ids.map(() => '?').join(',')})`;
       params.push(...ids);
     } else {
       // 二级分类 → 精确匹配
-      sql += ' AND category_id = ?';
+      where += ' AND category_id = ?';
       params.push(categoryId);
     }
   }
@@ -202,13 +219,32 @@ app.get('/api/products', (req, res) => {
   // 搜索（转义 LIKE 通配符）
   if (q) {
     const escaped = q.replace(/[\\%_]/g, ch => '\\' + ch);
-    sql += " AND name LIKE ? ESCAPE '\\'";
+    where += " AND name LIKE ? ESCAPE '\\'";
     params.push(`%${escaped}%`);
   }
 
-  sql += ' ORDER BY id';
-  const products = db.prepare(sql).all(...params);
-  res.json(products);
+  // 服务端排序（分页后必须由服务端保证全局顺序）
+  const orderBy = {
+    'price-asc':  ' ORDER BY price ASC, id ASC',
+    'price-desc': ' ORDER BY price DESC, id ASC',
+    'name-asc':   ' ORDER BY name COLLATE NOCASE ASC, id ASC',
+    'name-desc':  ' ORDER BY name COLLATE NOCASE DESC, id ASC',
+    'new':        ' ORDER BY created_at DESC, id DESC',
+  }[sort] || ' ORDER BY id ASC';
+
+  // 兼容模式：无 page 参数 → 返回数组
+  const page = parseInt(req.query.page);
+  if (!(page >= 1)) {
+    const products = db.prepare('SELECT * FROM products' + where + orderBy).all(...params);
+    return res.json(products);
+  }
+
+  // 分页模式
+  const pageSize = Math.min(Math.max(parseInt(req.query.pageSize) || 12, 1), 50);
+  const total = db.prepare('SELECT COUNT(*) AS cnt FROM products' + where).get(...params).cnt;
+  const items = db.prepare('SELECT * FROM products' + where + orderBy + ' LIMIT ? OFFSET ?')
+    .all(...params, pageSize, (page - 1) * pageSize);
+  res.json({ items, total, page, pageSize, hasMore: page * pageSize < total });
 });
 
 // 获取单个商品
@@ -448,8 +484,11 @@ app.get('/api/admin/products', authMiddleware, (req, res) => {
   res.json(products);
 });
 
-// 新增商品（支持图片上传）
-app.post('/api/admin/products', authMiddleware, upload.single('imageFile'), async (req, res) => {
+// 新增商品（支持主图 imageFile + 附加图 imageFiles 多文件上传）
+app.post('/api/admin/products', authMiddleware, upload.fields([
+  { name: 'imageFile', maxCount: 1 },
+  { name: 'imageFiles', maxCount: 5 },
+]), async (req, res) => {
   const { name, price } = req.body;
   if (!name || !String(name).trim()) return res.status(400).json({ error: '商品名不能为空' });
 
@@ -458,26 +497,47 @@ app.post('/api/admin/products', authMiddleware, upload.single('imageFile'), asyn
     return res.status(400).json({ error: '价格无效' });
   }
 
-  // 缩放上传的图片；文件不是有效图片时删除并拒绝
-  if (req.file) {
-    try {
-      await resizeProductImage(req.file.path);
-    } catch (err) {
-      fs.unlink(req.file.path, () => {});
-      return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
-    }
+  const originalPrice = req.body.original_price !== undefined && req.body.original_price !== ''
+    ? Number(req.body.original_price) : null;
+  if (originalPrice !== null && (!Number.isFinite(originalPrice) || originalPrice < 0)) {
+    return res.status(400).json({ error: '划线价无效' });
   }
 
-  const image = req.file ? `/uploads/${req.file.filename}` : (req.body.image || '');
+  const stock = req.body.stock !== undefined && req.body.stock !== ''
+    ? Number(req.body.stock) : null;
+  if (stock !== null && (!Number.isInteger(stock) || stock < 0)) {
+    return res.status(400).json({ error: '库存必须是非负整数' });
+  }
+
+  // 缩放上传的图片；文件不是有效图片时删除并拒绝
+  const files = [req.files?.imageFile?.[0], ...(req.files?.imageFiles || [])].filter(Boolean);
+  try {
+    for (const f of files) await resizeProductImage(f.path);
+  } catch (err) {
+    for (const f of files) fs.unlink(f.path, () => {});
+    return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
+  }
+
+  const main = req.files?.imageFile?.[0];
+  const image = main ? `/uploads/${main.filename}` : (req.body.image || '');
+  const extras = (req.files?.imageFiles || []).map(f => `/uploads/${f.filename}`);
   const cid = req.body.category_id ? Number(req.body.category_id) : null;
-  const result = db.prepare('INSERT INTO products (name, price, image, tag, specs, category_id) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(String(name).trim(), priceNum, image, req.body.tag || '', req.body.specs || '', cid);
+  const result = db.prepare(`
+    INSERT INTO products (name, price, image, tag, specs, category_id, original_price, description, stock, images)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(name).trim(), priceNum, image, req.body.tag || '', req.body.specs || '', cid,
+    originalPrice, req.body.description || '', stock, JSON.stringify(extras)
+  );
   res.json({ ok: true, id: result.lastInsertRowid });
 });
 
-// 更新商品（支持图片上传）
-app.put('/api/admin/products/:id', authMiddleware, upload.single('imageFile'), async (req, res) => {
-  const { name, price, tag, specs, category_id } = req.body;
+// 更新商品（支持主图 imageFile + 附加图 imageFiles；images 字段传保留的附加图 JSON 列表）
+app.put('/api/admin/products/:id', authMiddleware, upload.fields([
+  { name: 'imageFile', maxCount: 1 },
+  { name: 'imageFiles', maxCount: 5 },
+]), async (req, res) => {
+  const { name, price, tag, specs, category_id, description } = req.body;
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
   if (!product) return res.status(404).json({ error: '商品不存在' });
 
@@ -490,30 +550,63 @@ app.put('/api/admin/products/:id', authMiddleware, upload.single('imageFile'), a
     }
   }
 
-  // 缩放上传的图片；文件不是有效图片时删除并拒绝
-  if (req.file) {
-    try {
-      await resizeProductImage(req.file.path);
-    } catch (err) {
-      fs.unlink(req.file.path, () => {});
-      return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
+  // 划线价 / 库存校验
+  let originalPrice = product.original_price;
+  if (req.body.original_price !== undefined && req.body.original_price !== '') {
+    originalPrice = Number(req.body.original_price);
+    if (!Number.isFinite(originalPrice) || originalPrice < 0) {
+      return res.status(400).json({ error: '划线价无效' });
     }
   }
 
-  // 新上传的图片优先，否则保留旧图
-  const image = req.file ? `/uploads/${req.file.filename}` : (req.body.image || product.image);
+  let stock = product.stock;
+  if (req.body.stock !== undefined && req.body.stock !== '') {
+    stock = Number(req.body.stock);
+    if (!Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ error: '库存必须是非负整数' });
+    }
+  }
+
+  // 缩放上传的图片；文件不是有效图片时删除并拒绝
+  const files = [req.files?.imageFile?.[0], ...(req.files?.imageFiles || [])].filter(Boolean);
+  try {
+    for (const f of files) await resizeProductImage(f.path);
+  } catch (err) {
+    for (const f of files) fs.unlink(f.path, () => {});
+    return res.status(400).json({ error: '图片处理失败：文件不是有效的图片' });
+  }
+
+  // 新上传的主图优先，否则保留旧图
+  const main = req.files?.imageFile?.[0];
+  const image = main ? `/uploads/${main.filename}` : (req.body.image || product.image);
   const cid = category_id !== undefined ? (category_id ? Number(category_id) : null) : product.category_id;
 
-  db.prepare('UPDATE products SET name = ?, price = ?, image = ?, tag = ?, specs = ?, category_id = ? WHERE id = ?')
-    .run(
-      (name !== undefined && String(name).trim() !== '') ? String(name).trim() : product.name,
-      priceNum,
-      image,
-      tag !== undefined ? tag : product.tag,
-      specs !== undefined ? specs : product.specs,
-      cid,
-      req.params.id
-    );
+  // 附加图：保留列表（管理端提交） + 新上传；清理被移除的旧图文件
+  const oldExtras = parseImages(product.images);
+  const keptExtras = parseImages(req.body.images); // 管理端保留的附加图
+  const newExtras = (req.files?.imageFiles || []).map(f => `/uploads/${f.filename}`);
+  const finalExtras = [...keptExtras, ...newExtras];
+  for (const url of oldExtras) {
+    if (!finalExtras.includes(url)) removeUpload(url);
+  }
+
+  db.prepare(`
+    UPDATE products SET name = ?, price = ?, image = ?, tag = ?, specs = ?, category_id = ?,
+      original_price = ?, description = ?, stock = ?, images = ?
+    WHERE id = ?
+  `).run(
+    (name !== undefined && String(name).trim() !== '') ? String(name).trim() : product.name,
+    priceNum,
+    image,
+    tag !== undefined ? tag : product.tag,
+    specs !== undefined ? specs : product.specs,
+    cid,
+    originalPrice,
+    description !== undefined ? description : product.description,
+    stock,
+    JSON.stringify(finalExtras),
+    req.params.id
+  );
   res.json({ ok: true });
 });
 
@@ -525,10 +618,9 @@ app.delete('/api/admin/products/:id', authMiddleware, (req, res) => {
   db.prepare('DELETE FROM cart WHERE product_id = ?').run(req.params.id);
   db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
 
-  // 清理上传的图片文件（仅限 uploads 目录内的文件，path.basename 防路径穿越）
-  if (product.image && product.image.startsWith('/uploads/')) {
-    fs.unlink(path.join(UPLOADS_DIR, path.basename(product.image)), () => {});
-  }
+  // 清理主图与附加图文件（仅限 uploads 目录内的文件，path.basename 防路径穿越）
+  removeUpload(product.image);
+  for (const url of parseImages(product.images)) removeUpload(url);
   res.json({ ok: true });
 });
 

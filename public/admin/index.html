@@ -128,11 +128,21 @@
       <label>价格 (¥)</label>
       <input type="number" class="modal__input" id="prodPrice" placeholder="0" min="0" step="0.01">
 
+      <label>划线价（原价）(¥)</label>
+      <input type="number" class="modal__input" id="prodOriginalPrice" placeholder="选填，留空则不显示划线价" min="0" step="0.01">
+
+      <label>库存</label>
+      <input type="number" class="modal__input" id="prodStock" placeholder="选填，0 = 售罄，留空则不显示库存" min="0">
+
       <label>商品图片</label>
       <input type="file" class="modal__input modal__file" id="prodImageFile" accept="image/*">
       <div class="modal__img-preview" id="imgPreview" style="display:none">
         <img src="" alt="预览" id="imgPreviewSrc">
       </div>
+
+      <label>附加图片（可选，最多 5 张）</label>
+      <input type="file" class="modal__input modal__file" id="prodImageFiles" accept="image/*" multiple>
+      <div class="modal__img-list" id="imgList"></div>
 
       <label>分类</label>
       <select class="modal__input" id="prodCategory"></select>
@@ -142,6 +152,9 @@
 
       <label>规格参数</label>
       <input type="text" class="modal__input" id="prodSpecs" placeholder="如：颜色:黑色,材质:纯棉,尺码:XL">
+
+      <label>商品描述</label>
+      <textarea class="modal__input" id="prodDesc" rows="4" placeholder="商品详情描述，展示在详情页"></textarea>
     </div>
     <div class="modal__footer">
       <button class="btn" id="modalCancel">取消</button>
