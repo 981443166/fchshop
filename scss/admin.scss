@@ -564,3 +564,122 @@ body {
     width: 96%;
   }
 }
+
+// =============================================
+//  统计卡片
+// =============================================
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  max-width: 1100px;
+  margin: 16px auto 0;
+  padding: 0 16px;
+
+  &__card {
+    background: $color-white;
+    border: 1px solid $color-border;
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+
+  &__num {
+    font-size: 26px;
+    font-weight: 700;
+    color: $color-primary;
+    line-height: 1.2;
+  }
+
+  &__label {
+    font-size: 13px;
+    color: $color-muted;
+    margin-top: 4px;
+  }
+
+  &__sub {
+    font-size: 12px;
+    color: $color-muted;
+    margin-top: 2px;
+  }
+
+  &__clean {
+    display: none;
+    margin-top: 10px;
+    padding: 5px 10px;
+    border: 1px solid $color-border;
+    border-radius: 6px;
+    background: #fef2f2;
+    color: #dc2626;
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover { background: #fee2e2; }
+  }
+}
+
+// =============================================
+//  商品表：状态 / 批量选择 / 划线价
+// =============================================
+.status-badge {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: middle;
+
+  &--on {
+    background: #dcfce7;
+    color: #16a34a;
+  }
+
+  &--off {
+    background: #f1f5f9;
+    color: $color-muted;
+  }
+}
+
+.status-toggle {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.row-inactive {
+  opacity: .6;
+
+  .tbl-img { filter: grayscale(.6); }
+}
+
+.tbl-price-orig {
+  font-size: 12px;
+  font-weight: 400;
+  color: $color-muted;
+  margin-left: 4px;
+}
+
+.batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+
+  &__info {
+    font-size: 12px;
+    color: $color-primary;
+    font-weight: 500;
+    margin-right: 2px;
+  }
+}
+
+// 移动端：统计卡片 2 列
+@media (max-width: 768px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+    padding: 0 12px;
+    margin-top: 12px;
+  }
+}

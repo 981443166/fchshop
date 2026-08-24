@@ -30,6 +30,28 @@
       </div>
     </header>
 
+    <!-- 统计卡片 -->
+    <div class="stats">
+      <div class="stats__card">
+        <div class="stats__num" id="statProducts">-</div>
+        <div class="stats__label">商品总数</div>
+        <div class="stats__sub" id="statActive"></div>
+      </div>
+      <div class="stats__card">
+        <div class="stats__num" id="statCategories">-</div>
+        <div class="stats__label">分类数</div>
+      </div>
+      <div class="stats__card">
+        <div class="stats__num" id="statSoldOut">-</div>
+        <div class="stats__label">售罄商品</div>
+      </div>
+      <div class="stats__card">
+        <div class="stats__num" id="statImages">-</div>
+        <div class="stats__label">图片占用</div>
+        <button class="stats__clean" id="cleanOrphansBtn" style="display:none" title="清理未被商品引用的图片">🧹 清理孤儿图片</button>
+      </div>
+    </div>
+
     <!-- 搜索栏 -->
     <div class="search-row">
       <input type="text" class="search-row__input" id="adminSearch" placeholder="搜索商品或分类...">
@@ -48,6 +70,15 @@
         <div class="toolbar">
           <h2>商品管理</h2>
           <div class="toolbar__actions">
+            <select class="sort-select" id="prodCatFilter">
+              <option value="">全部分类</option>
+            </select>
+            <span class="batch-actions" id="batchActions" style="display:none">
+              <span class="batch-actions__info" id="batchInfo">已选 0 项</span>
+              <button class="btn btn--sm" id="batchActiveBtn">上架</button>
+              <button class="btn btn--sm" id="batchInactiveBtn">下架</button>
+              <button class="btn btn--sm btn--danger" id="batchDelBtn">删除</button>
+            </span>
             <button class="btn btn--primary" id="addBtn">+ 新增商品</button>
           </div>
         </div>
@@ -57,11 +88,12 @@
           <table class="table">
             <thead>
               <tr>
+                <th style="width:36px"><input type="checkbox" id="selectAll" title="全选"></th>
                 <th>ID</th>
                 <th>图片</th>
                 <th>名称</th>
                 <th>价格</th>
-                <th>标签</th>
+                <th>状态</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -133,6 +165,12 @@
 
       <label>库存</label>
       <input type="number" class="modal__input" id="prodStock" placeholder="选填，0 = 售罄，留空则不显示库存" min="0">
+
+      <label>上架状态</label>
+      <select class="modal__input" id="prodActive">
+        <option value="1">上架（前台可见）</option>
+        <option value="0">下架（前台隐藏）</option>
+      </select>
 
       <label>商品图片</label>
       <input type="file" class="modal__input modal__file" id="prodImageFile" accept="image/*">

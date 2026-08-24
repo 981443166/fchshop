@@ -38,6 +38,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const prodTag       = document.getElementById('prodTag');
   const prodSpecs     = document.getElementById('prodSpecs');
   const prodDesc      = document.getElementById('prodDesc');
+  const prodActive    = document.getElementById('prodActive');
+
+  // ===== DOM 引用 — 统计 & 批量操作 =====
+  const statProducts   = document.getElementById('statProducts');
+  const statActive     = document.getElementById('statActive');
+  const statCategories = document.getElementById('statCategories');
+  const statSoldOut    = document.getElementById('statSoldOut');
+  const statImages     = document.getElementById('statImages');
+  const cleanOrphansBtn = document.getElementById('cleanOrphansBtn');
+  const prodCatFilter  = document.getElementById('prodCatFilter');
+  const batchActions   = document.getElementById('batchActions');
+  const batchInfo      = document.getElementById('batchInfo');
+  const batchActiveBtn = document.getElementById('batchActiveBtn');
+  const batchInactiveBtn = document.getElementById('batchInactiveBtn');
+  const batchDelBtn    = document.getElementById('batchDelBtn');
+  const selectAll      = document.getElementById('selectAll');
 
   // ===== DOM 引用 — 分类面板 & 弹窗 =====
   const catParentFilter = document.getElementById('catParentFilter');
@@ -71,6 +87,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let allProducts = [];           // 原始商品数据（用于搜索）
   let currentParentFilter = '';  // 当前父级筛选 ID
   let adminSearchTerm = '';       // 搜索关键词
+  let currentProdCatFilter = '';  // 商品分类筛选 ID
+  let selectedIds = new Set();    // 批量选中的商品 ID
 
   // ===== API 封装 =====
   // HTML 转义，防止商品/分类等用户可控数据注入（存储型 XSS）
@@ -112,6 +130,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dashboard.style.display = '';  // 恢复 CSS 默认 flex 布局
       await loadCategories();
       loadProducts();
+      loadStats();
     } catch (e) {
       loginError.textContent = e.message;
     }
@@ -156,6 +175,18 @@ document.addEventListener('DOMContentLoaded', () => {
     topLevel.forEach(cat => {
       catParent.innerHTML += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
     });
+
+    // 商品列表分类筛选下拉（含二级分类，缩进显示）
+    prodCatFilter.innerHTML = '<option value="">全部分类</option>';
+    topLevel.forEach(cat => {
+      prodCatFilter.innerHTML += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
+      children
+        .filter(c => c.parent_id === cat.id)
+        .forEach(sub => {
+          prodCatFilter.innerHTML += `<option value="${sub.id}">&nbsp;&nbsp;└ ${escapeHtml(sub.name)}</option>`;
+        });
+    });
+    prodCatFilter.value = currentProdCatFilter;
   }
 
   // ===== 商品加载 & 渲染 =====
@@ -178,9 +209,14 @@ document.addEventListener('DOMContentLoaded', () => {
         String(p.id).includes(term)
       );
     }
+    // 分类筛选
+    if (currentProdCatFilter) {
+      products = products.filter(p => p.category_id === Number(currentProdCatFilter));
+    }
 
     if (products.length === 0) {
-      productTbl.innerHTML = `<tr><td colspan="6" class="empty-row">${adminSearchTerm ? '没有匹配的商品' : '暂无商品'}</td></tr>`;
+      productTbl.innerHTML = `<tr><td colspan="7" class="empty-row">${adminSearchTerm ? '没有匹配的商品' : '暂无商品'}</td></tr>`;
+      updateBatchBar();
       return;
     }
 
@@ -188,16 +224,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const catMap = {};
     allCategories.forEach(c => { catMap[c.id] = c.name; });
 
-    productTbl.innerHTML = products.map(p => `
-      <tr>
+    productTbl.innerHTML = products.map(p => {
+      const active = p.is_active !== 0;
+      const checked = selectedIds.has(p.id) ? 'checked' : '';
+      const hasDiscount = p.original_price && Number(p.original_price) > Number(p.price);
+      const priceHtml = hasDiscount
+        ? `¥${p.price} <s class="tbl-price-orig">¥${p.original_price}</s>`
+        : `¥${p.price}`;
+      return `
+      <tr class="${active ? '' : 'row-inactive'}">
+        <td><input type="checkbox" class="row-check" data-id="${p.id}" ${checked}></td>
         <td>${p.id}</td>
         <td><img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.name)}" class="tbl-img" loading="lazy"></td>
         <td>
           ${escapeHtml(p.name)}
           ${p.category_id && catMap[p.category_id] ? `<div class="tbl-cat">${escapeHtml(catMap[p.category_id])}</div>` : ''}
         </td>
-        <td>¥${p.price}</td>
-        <td>${p.tag ? `<span class="badge">${escapeHtml(p.tag)}</span>` : '-'}</td>
+        <td>${priceHtml}</td>
+        <td>
+          <span class="status-badge${active ? ' status-badge--on' : ' status-badge--off'}">${active ? '上架' : '下架'}</span>
+          <button class="btn btn--sm status-toggle" data-toggle-active="${p.id}" data-active="${active ? 1 : 0}">${active ? '下架' : '上架'}</button>
+        </td>
         <td>
           <div class="actions">
             <button class="btn btn--sm btn--primary" data-edit="${p.id}">编辑</button>
@@ -205,7 +252,124 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
         </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
+
+    updateSelectAll();
+    updateBatchBar();
+  }
+
+  // ===== 批量选择 =====
+  function updateSelectAll() {
+    const boxes = productTbl.querySelectorAll('.row-check');
+    selectAll.checked = boxes.length > 0 && selectedIds.size === boxes.length;
+    selectAll.indeterminate = selectedIds.size > 0 && selectedIds.size < boxes.length;
+  }
+
+  function updateBatchBar() {
+    const n = selectedIds.size;
+    batchInfo.textContent = `已选 ${n} 项`;
+    batchActions.style.display = n > 0 ? 'inline-flex' : 'none';
+  }
+
+  // 清空选择（过滤条件变化时保持选中状态，仅在重新加载数据后保留）
+  function clearSelection() {
+    selectedIds.clear();
+    updateBatchBar();
+    updateSelectAll();
+  }
+
+  // ===== 后台统计 & 孤儿图片 =====
+  function formatBytes(b) {
+    if (b >= 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
+    if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+    return b + ' B';
+  }
+
+  async function loadStats() {
+    try {
+      const s = await api('/api/admin/stats');
+      statProducts.textContent = s.productCount;
+      statActive.textContent = `上架中 ${s.activeCount}`;
+      statCategories.textContent = s.categoryCount;
+      statSoldOut.textContent = s.soldOutCount;
+      statImages.textContent = formatBytes(s.imageBytes);
+
+      // 孤儿图片提示
+      const o = await api('/api/admin/uploads/orphans');
+      cleanOrphansBtn.style.display = o.count > 0 ? 'inline-block' : 'none';
+      cleanOrphansBtn.textContent = `🧹 清理孤儿图片（${o.count} 张 / ${formatBytes(o.totalSize)}）`;
+    } catch { /* 静默 */ }
+  }
+
+  async function cleanOrphans() {
+    try {
+      const o = await api('/api/admin/uploads/orphans');
+      if (o.count === 0) {
+        cleanOrphansBtn.style.display = 'none';
+        return;
+      }
+      const ok = await showConfirm('清理孤儿图片',
+        `将删除 ${o.count} 张未被任何商品引用的图片（共 ${formatBytes(o.totalSize)}），此操作不可恢复。确定继续？`);
+      if (!ok) return;
+      const r = await api('/api/admin/uploads/orphans', { method: 'DELETE' });
+      alert(`已清理 ${r.removed} 张孤儿图片`);
+      loadStats();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  // ===== 批量操作 =====
+  async function batchSetActive(is_active) {
+    if (selectedIds.size === 0) return;
+    const label = is_active ? '批量上架' : '批量下架';
+    const ok = await showConfirm(label, `将${is_active ? '上架' : '下架'}选中的 ${selectedIds.size} 件商品，确定？`);
+    if (!ok) return;
+    try {
+      await api('/api/admin/products/batch', {
+        method: 'PATCH',
+        body: JSON.stringify({ ids: [...selectedIds], is_active }),
+      });
+      clearSelection();
+      await loadProducts();
+      loadStats();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  async function batchDelete() {
+    if (selectedIds.size === 0) return;
+    const ok = await showConfirm('批量删除',
+      `将删除选中的 ${selectedIds.size} 件商品及其图片文件，此操作不可恢复。确定？`);
+    if (!ok) return;
+    try {
+      const r = await api('/api/admin/products/batch', {
+        method: 'DELETE',
+        body: JSON.stringify({ ids: [...selectedIds] }),
+      });
+      clearSelection();
+      await loadProducts();
+      loadStats();
+      alert(`已删除 ${r.deleted} 件商品`);
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  // 单商品快捷上架/下架
+  async function toggleActive(id, isActive) {
+    try {
+      await api(`/api/admin/products/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_active: isActive ? 0 : 1 }),
+      });
+      await loadProducts();
+      loadStats();
+    } catch (e) {
+      alert(e.message);
+    }
   }
 
   // ===== 商品弹窗 =====
@@ -268,6 +432,7 @@ document.addEventListener('DOMContentLoaded', () => {
       prodTag.value   = product.tag;
       prodSpecs.value = product.specs || '';
       prodDesc.value  = product.description || '';
+      prodActive.value = product.is_active !== undefined ? String(product.is_active) : '1';
       prodImageFile.value = ''; // 清除文件选择
       // 已有附加图（JSON 字符串 → 数组）
       try { keptExtras = JSON.parse(product.images || '[]'); } catch { keptExtras = []; }
@@ -285,6 +450,7 @@ document.addEventListener('DOMContentLoaded', () => {
       editingId = null;
       prodName.value = prodPrice.value = prodTag.value = prodSpecs.value = '';
       prodOriginalPrice.value = prodStock.value = prodDesc.value = '';
+      prodActive.value = '1';
       prodCategory.value = '';
       prodImageFile.value = '';
       imgPreview.style.display = 'none';
@@ -334,6 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
     formData.append('original_price', prodOriginalPrice.value.trim());
     formData.append('stock', prodStock.value.trim());
     formData.append('description', prodDesc.value.trim());
+    formData.append('is_active', prodActive.value);
     // 附加图：保留的已上传路径（JSON）+ 新选择的文件
     formData.append('images', JSON.stringify(keptExtras));
     pendingFiles.forEach(file => formData.append('imageFiles', file));
@@ -739,17 +906,56 @@ document.addEventListener('DOMContentLoaded', () => {
   addCatBtn.addEventListener('click', () => openCatModal());  // 新增分类（不传参）
 
   productTbl.addEventListener('click', e => {
+    // 快捷上架/下架
+    const toggleBtn = e.target.closest('[data-toggle-active]');
+    if (toggleBtn) {
+      toggleActive(Number(toggleBtn.dataset.toggleActive), Number(toggleBtn.dataset.active));
+      return;
+    }
     const editBtn = e.target.closest('[data-edit]');
     const delBtn  = e.target.closest('[data-del]');
     if (editBtn) {
       const id = Number(editBtn.dataset.edit);
-      api('/api/admin/products').then(products => {
-        const p = products.find(x => x.id === id);
+      // 直查单个商品，避免全量拉取
+      api(`/api/admin/products/${id}`).then(p => {
         if (p) openModal('编辑商品', p);
       });
     }
     if (delBtn) deleteProduct(Number(delBtn.dataset.del));
   });
+
+  // 行复选框选中/取消
+  productTbl.addEventListener('change', e => {
+    const box = e.target.closest('.row-check');
+    if (!box) return;
+    const id = Number(box.dataset.id);
+    if (box.checked) selectedIds.add(id);
+    else selectedIds.delete(id);
+    updateSelectAll();
+    updateBatchBar();
+  });
+
+  // 全选/取消全选（作用于当前渲染的行）
+  selectAll.addEventListener('change', () => {
+    productTbl.querySelectorAll('.row-check').forEach(box => {
+      const id = Number(box.dataset.id);
+      box.checked = selectAll.checked;
+      if (selectAll.checked) selectedIds.add(id);
+      else selectedIds.delete(id);
+    });
+    updateSelectAll();
+    updateBatchBar();
+  });
+
+  // ===== 批量操作 & 筛选 & 孤儿清理事件 =====
+  batchActiveBtn.addEventListener('click', () => batchSetActive(true));
+  batchInactiveBtn.addEventListener('click', () => batchSetActive(false));
+  batchDelBtn.addEventListener('click', batchDelete);
+  prodCatFilter.addEventListener('change', () => {
+    currentProdCatFilter = prodCatFilter.value;
+    renderProductTable();
+  });
+  cleanOrphansBtn.addEventListener('click', cleanOrphans);
 
   // ===== 事件绑定 — 商品弹窗 =====
   modalClose.addEventListener('click', closeModal);
@@ -776,5 +982,6 @@ document.addEventListener('DOMContentLoaded', () => {
       populateParentFilter(); // 填充父级筛选下拉
       renderCategoryTable();  // 初始化分类表格
     });
+    loadStats();
   }
 });

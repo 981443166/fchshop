@@ -42,6 +42,9 @@ ensureColumn('products', 'stock', 'ALTER TABLE products ADD COLUMN stock INTEGER
 
 ensureColumn('products', 'images', "ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'");
 
+// is_active：上架(1) / 下架(0)，下架商品前台不可见
+ensureColumn('products', 'is_active', 'ALTER TABLE products ADD COLUMN is_active INTEGER DEFAULT 1');
+
 // ===== 建表 =====
 db.exec(`
   CREATE TABLE IF NOT EXISTS categories (
@@ -65,6 +68,7 @@ db.exec(`
     created_at     TEXT    DEFAULT (datetime('now','localtime')),
     stock          INTEGER DEFAULT NULL,
     images         TEXT    DEFAULT '[]',
+    is_active      INTEGER DEFAULT 1,
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
   );
 
@@ -90,6 +94,14 @@ db.exec(`
     username      TEXT    NOT NULL UNIQUE,
     password_hash TEXT    NOT NULL,
     created_at    TEXT    NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token    TEXT PRIMARY KEY,
+    username TEXT    NOT NULL,
+    role     TEXT    NOT NULL,
+    user_id  INTEGER DEFAULT NULL,
+    expires  INTEGER NOT NULL
   );
 `);
 

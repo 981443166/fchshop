@@ -55,7 +55,14 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
 
     const res = await fetch(url, { headers, ...options });
-    if (!res.ok) throw new Error(`API ${res.status}`);
+    if (!res.ok) {
+      // 用户 token 失效 → 立即清理本地登录态，避免界面停留在"已登录"状态
+      if (res.status === 401 && localStorage.getItem(USER_TOKEN_KEY)) {
+        localStorage.removeItem(USER_TOKEN_KEY);
+        updateUserUI(null);
+      }
+      throw new Error(`API ${res.status}`);
+    }
     return res.json();
   }
 
@@ -557,6 +564,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentDetailId = Number(id);
     detailOverlay.classList.add('is-open');
     detailPanel.classList.add('is-open');
+    document.body.classList.add('no-scroll'); // 锁定背景滚动
     detailBody.innerHTML = '<p class="detail-panel__loading">加载中...</p>';
     try {
       const product = await api(`/api/products/${id}`);
@@ -564,7 +572,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderDetailBody(product);
     } catch {
       if (currentDetailId === Number(id)) {
-        detailBody.innerHTML = '<p class="detail-panel__error">商品加载失败，请稍后重试</p>';
+        detailBody.innerHTML = '<p class="detail-panel__error">商品不存在或已下架</p>';
       }
     }
   }
@@ -573,6 +581,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentDetailId = null;
     detailOverlay.classList.remove('is-open');
     detailPanel.classList.remove('is-open');
+    document.body.classList.remove('no-scroll'); // 解锁背景滚动
     closeLightbox();
   }
 
@@ -611,10 +620,15 @@ document.addEventListener('DOMContentLoaded', () => {
   function openLightbox(src) {
     lightboxImg.src = src;
     lightbox.classList.add('is-open');
+    document.body.classList.add('no-scroll'); // 锁定背景滚动
   }
   function closeLightbox() {
     lightbox.classList.remove('is-open');
     lightboxImg.src = '';
+    // 详情弹窗仍打开时保持锁定，全部关闭才解锁
+    if (!detailPanel.classList.contains('is-open')) {
+      document.body.classList.remove('no-scroll');
+    }
   }
 
   // 详情弹窗事件（委托）

@@ -1186,3 +1186,10 @@ img { max-width: 100%; display: block; }
   align-items: center;
   flex-wrap: wrap;
 }
+
+// =============================================
+//  弹窗打开时锁定背景滚动
+// =============================================
+.no-scroll {
+  overflow: hidden;
+}
